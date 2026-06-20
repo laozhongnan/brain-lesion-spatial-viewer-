@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Pre-Consultation 3D Spatial Viewer</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            overflow: hidden;
+            background-color: #0a0a0c;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            color: #e2e8f0;
+            -webkit-user-select: none;
+            user-select: none;
+        }
+        #canvas-container {
+            width: 100vw;
+            height: 100vh;
+            position: absolute;
+            top: 0;
+            left: 0;
+            z-index: 1;
+        }
+        #control-panel {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            z-index: 10;
+            width: 320px;
+            background: rgba(15, 15, 20, 0.85);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            border: 1px solid rgba(255, 255, 255, 0.08);
+            border-radius: 12px;
+            padding: 20px;
+            box-shadow: 0 8px 32px rgba(0, 0, 0, 0.5);
+        }
+        h3 {
+            margin: 0 0 15px 0;
+            font-size: 11px;
+            font-weight: 700;
+            letter-spacing: 1.5px;
+            text-transform: uppercase;
+            color: #94a3b8;
+        }
+        .control-group {
+            margin-bottom: 20px;
+        }
+        .control-group:last-child {
+            margin-bottom: 0;
+        }
+        label {
+            display: block;
+            font-size: 10px;
+            font-weight: 600;
+            letter-spacing: 0.5px;
+            text-transform: uppercase;
+            color: #64748b;
+            margin-bottom: 8px;
+        }
+        input[type="range"] {
+            width: 100%;
+            -webkit-appearance: none;
+            appearance: none;
+            background: #27272a;
+            height: 4px;
+            border-radius: 2px;
+            outline: none;
+        }
+        input[type="range"]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            appearance: none;
+            width: 18px;
+            height: 18px;
+            border-radius: 50%;
+            background: #ffffff;
+            cursor: pointer;
+            box-shadow: 0 2px 6px rgba(0,0,0,0.3);
+            transition: transform 0.1s ease;
+        }
+        input[type="range"]::-webkit-slider-thumb:active {
+            transform: scale(1.2);
+        }
+        hr {
+            border: 0;
+            border-top: 1px solid rgba(255, 255, 255, 0.08);
+            margin: 15px 0;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="control-panel">
+        <h3>Anatomical Audit</h3>
+        <div class="control-group">
+            <label>Brain Shell Opacity</label>
+            <input type="range" id="brain-opacity" min="0" max="1" step="0.01" value="1.0">
+        </div>
+        
+        <hr>
+        
+        <h3>Cross-Section Cutting</h3>
+        <div class="control-group">
+            <label>Axial Cut (Height)</label>
+            <input type="range" id="clip-y" min="-50" max="50" step="0.1" value="50">
+        </div>
+        <div class="control-group">
+            <label>Sagittal Cut (Side-to-Side)</label>
+            <input type="range" id="clip-x" min="-50" max="50" step="0.1" value="50">
+        </div>
+    </div>
+
+    <div id="canvas-container"></div>
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://unpkg.com/three@0.128.0/examples/js/loaders/GLTFLoader.js"></script>
+    <script src="https://cdn.jsdelivr.net/gh/mrdoob/three.js@r128/examples/js/controls/OrbitControls.js"></script>
+
+    <script>
+        /* 1. FOUNDATION SETUP */
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x0a0a0c);
+
+        const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 1000);
+
+        const renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.shadowMap.enabled = true;
+        renderer.localClippingEnabled = true; 
+        document.getElementById('canvas-container').appendChild(renderer.domElement);
+
+        const controls = new THREE.OrbitControls(camera, renderer.domElement);
+        controls.enableDamping = true;
+        controls.dampingFactor = 0.05;
+
+        /* 2. LIGHTING SYSTEM */
+        const ambientLight = new THREE.AmbientLight(0xffffff, 0.7);
+        scene.add(ambientLight);
+
+        const dirLight1 = new THREE.DirectionalLight(0xffffff, 0.5);
+        dirLight1.position.set(10, 20, 15);
+        scene.add(dirLight1);
+
+        /* 3. HARDWARE-LEVEL SLICING PLANES */
+        const localPlaneX = new THREE.Plane(new THREE.Vector3(-1, 0, 0), 50);
+        const localPlaneY = new THREE.Plane(new THREE.Vector3(0, 0, -1), 50);
+
+        /* 4. CLINICAL MATERIALS MAP (HIGH-CONTINUITY PALETTE) */
+        const brainMaterial = new THREE.MeshStandardMaterial({
+            color: 0xe0d5ca,          /* Warm almond-linen (soothing, organic base) */
+            roughness: 0.7,
+            metalness: 0.0,
+            transparent: false,       
+            opacity: 1.0,             
+            side: THREE.DoubleSide,   
+            depthWrite: true,         
+            clippingPlanes: [localPlaneX, localPlaneY]
+        });
+
+        const lesionMaterial = new THREE.MeshStandardMaterial({
+            color: 0xd4a59e,          /* Muted dusty rose (blushed variation of beige) */
+            roughness: 0.7,
+            metalness: 0.0,
+            transparent: false,
+            side: THREE.DoubleSide,   
+            clippingPlanes: [localPlaneX, localPlaneY]
+        });
+
+        const ventricleMaterial = new THREE.MeshStandardMaterial({
+            color: 0xc8d3db,          /* Quiet, soft chalky blue-gray */
+            roughness: 0.5,
+            metalness: 0.0,
+            transparent: false,
+            side: THREE.DoubleSide,   
+            clippingPlanes: [localPlaneX, localPlaneY]
+        });
+
+        /* 5. DATA LOADING & AUTO-CALIBRATION PIPELINE */
+        const loader = new THREE.GLTFLoader();
+        loader.load('Segmentation.glb', function (gltf) {
+            const obj = gltf.scene;
+            obj.scale.set(100, 100, 100); 
+
+            obj.traverse(function (child) {
+                if (child.isMesh) {
+                    child.castShadow = true;
+                    child.receiveShadow = true;
+                    if (child.name === "grp1") child.material = brainMaterial;
+                    if (child.name === "grp163619") child.material = lesionMaterial;
+                    if (child.name === "grp178023") child.material = ventricleMaterial;
+                }
+            });
+
+            const box = new THREE.Box3().setFromObject(obj);
+            const center = box.getCenter(new THREE.Vector3());
+            obj.position.sub(center);
+
+            const size = new THREE.Vector3();
+            box.getSize(size);
+            const maxDimension = Math.max(size.x, size.y, size.z);
+            const safetyBuffer = maxDimension * 1.3; 
+            
+            /* DYNAMIC CAMERA FRAMING */
+            camera.position.set(0, maxDimension * 0.5, maxDimension * 1.6);
+            controls.target.set(0, 0, 0); 
+            camera.lookAt(0, 0, 0);
+            controls.update();
+
+            const clipYInput = document.getElementById('clip-y');
+            const clipXInput = document.getElementById('clip-x');
+            
+            clipYInput.min = -safetyBuffer;
+            clipYInput.max = safetyBuffer;
+            clipYInput.value = safetyBuffer;
+            
+            clipXInput.min = -safetyBuffer;
+            clipXInput.max = safetyBuffer;
+            clipXInput.value = safetyBuffer;
+
+            localPlaneY.constant = safetyBuffer;
+            localPlaneX.constant = safetyBuffer;
+
+            scene.add(obj);
+        }, 
+        function (xhr) { console.log((xhr.loaded / xhr.total * 100) + '% loaded'); },
+        function (error) { console.error('An error occurred:', error); });
+
+        /* 6. ENGINE ANIMATION LOOP */
+        function animate() {
+            requestAnimationFrame(animate);
+            controls.update();
+            renderer.render(scene, camera);
+        }
+        animate();
+
+        /* 7. UI SLIDER CONTROLS */
+        document.getElementById('brain-opacity').addEventListener('input', (e) => {
+            const val = parseFloat(e.target.value);
+            brainMaterial.opacity = val;
+            
+            if (val >= 1.0) {
+                brainMaterial.transparent = false;
+                brainMaterial.depthWrite = true;
+            } else {
+                brainMaterial.transparent = true;
+                brainMaterial.depthWrite = false; 
+            }
+        });
+
+        document.getElementById('clip-y').addEventListener('input', (e) => {
+            localPlaneY.constant = parseFloat(e.target.value);
+        });
+
+        document.getElementById('clip-x').addEventListener('input', (e) => {
+            localPlaneX.constant = parseFloat(e.target.value);
+        });
+
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+    </script>
+</body>
+</html>
